@@ -3,10 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Theremin con Cámara</title>
+  <title>Theremin Fluido - Instalación</title>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
 
   <style>
     html, body {
@@ -21,6 +20,7 @@
       user-select: none;
     }
 
+    /* Cámara nítida en modo espejo (se puede ocultar con el botón) */
     #video {
       position: fixed;
       top: 0;
@@ -29,14 +29,15 @@
       height: 100vh;
       object-fit: cover;
       transform: scaleX(-1);
-      opacity: 0.25;
+      opacity: 1;
       z-index: 1;
       display: none;
+      transition: opacity 0.3s ease;
     }
 
     #ui {
       position: relative;
-      z-index: 2;
+      z-index: 3;
       width: 100vw;
       height: 100vh;
       display: flex;
@@ -51,7 +52,7 @@
 
     #btn-iniciar {
       margin-top: 20px;
-      padding: 18px 32px;
+      padding: 18px 34px;
       font-size: 18px;
       font-weight: bold;
       color: #090a16;
@@ -63,16 +64,33 @@
       pointer-events: auto;
     }
 
+    /* Botón discreto arriba a la derecha para alternar Cámara / Fondo Puro */
+    #btn-camara {
+      position: fixed;
+      top: 15px;
+      right: 15px;
+      z-index: 4;
+      padding: 10px 16px;
+      font-size: 13px;
+      font-weight: bold;
+      color: #ffffff;
+      background: rgba(9, 10, 22, 0.7);
+      border: 1px solid rgba(100, 255, 218, 0.5);
+      border-radius: 20px;
+      cursor: pointer;
+      display: none;
+    }
+
     #debug {
       position: fixed;
       bottom: 12px;
       left: 12px;
       right: 12px;
-      z-index: 3;
-      background: rgba(0, 0, 0, 0.7);
-      padding: 10px;
+      z-index: 4;
+      background: rgba(0, 0, 0, 0.65);
+      padding: 8px 12px;
       border-radius: 8px;
-      font-size: 13px;
+      font-size: 12px;
       font-family: monospace;
       color: #64ffda;
       text-align: center;
@@ -84,8 +102,8 @@
       width: 55px;
       height: 55px;
       border-radius: 50%;
-      background: rgba(100, 255, 218, 0.85);
-      box-shadow: 0 0 35px 15px rgba(100, 255, 218, 0.45);
+      background: rgba(100, 255, 218, 0.9);
+      box-shadow: 0 0 35px 15px rgba(100, 255, 218, 0.5);
       transform: translate(-50%, -50%);
       pointer-events: none;
       z-index: 2;
@@ -98,27 +116,48 @@
   <video id="video" playsinline muted autoplay></video>
   <div id="luz"></div>
 
+  <button id="btn-camara">Ocultar Cámara</button>
+
   <div id="ui">
     <h2 id="titulo">Theremin Etéreo</h2>
-    <p id="instruccion">Controla el sonido moviendo tu mano frente a la cámara</p>
+    <p id="instruccion">Detección fluida de movimiento (sin IA pesada)</p>
     <button id="btn-iniciar">Activar Cámara y Sonido</button>
   </div>
 
-  <div id="debug">Esperando que pulses el botón...</div>
+  <div id="debug">Pulsa el botón para comenzar...</div>
 
   <script>
     const video = document.getElementById("video");
     const luz = document.getElementById("luz");
     const btnIniciar = document.getElementById("btn-iniciar");
+    const btnCamara = document.getElementById("btn-camara");
     const instruccion = document.getElementById("instruccion");
     const titulo = document.getElementById("titulo");
     const debug = document.getElementById("debug");
 
+    // --- CONFIGURACIÓN DE DETECCIÓN DE MOVIMIENTO ---
+    const ANCHO = 64;
+    const ALTO = 48;
+    const UMBRAL_DIFERENCIA = 60; // Sensibilidad al cambio de color (subir si detecta ruido de luz)
+    const MIN_PIXELES = 14;       // Mínimo de píxeles moviéndose para ignorar ruido
+    const SUAVIZADO = 0.22;       // Qué tan suave sigue el punto (0.1 = muy suave, 0.5 = rápido)
+
+    const canvasAnalisis = document.createElement("canvas");
+    canvasAnalisis.width = ANCHO;
+    canvasAnalisis.height = ALTO;
+    const ctxAnalisis = canvasAnalisis.getContext("2d", { willReadFrequently: true });
+
+    let frameAnterior = null;
+    let suaveX = 0.5;
+    let suaveY = 0.5;
+    let ultimoMovimiento = 0;
+    let camaraVisible = true;
+    let tiempoInicio = 0;
+
+    // --- CONFIGURACIÓN DE AUDIO ---
     let sinte, filtro, eco, reverb, limitador;
     let tocando = false;
     let notaActual = "";
-    let ultimoTiempoConMano = 0;
-    let modeloListo = false;
 
     const notas = [
       "C3", "Eb3", "F3", "G3", "Bb3",
@@ -126,14 +165,13 @@
       "C5", "Eb5", "F5", "G5", "Bb5", "C6"
     ];
 
-    // --- 1. CONFIGURAR EL SINTETIZADOR ---
     function iniciarAudio() {
       if (sinte) return;
       sinte = new Tone.Synth({
         volume: -10,
-        oscillator: { type: "fattriangle", count: 2, spread: 18 },
-        envelope: { attack: 0.3, decay: 0.5, sustain: 0.8, release: 2.2 },
-        portamento: 0.16
+        oscillator: { type: "fattriangle", count: 2, spread: 20 },
+        envelope: { attack: 0.25, decay: 0.5, sustain: 0.8, release: 2.2 },
+        portamento: 0.14
       });
 
       filtro = new Tone.Filter(1000, "lowpass");
@@ -145,7 +183,7 @@
       sinte.chain(filtro, eco, reverb, limitador, Tone.Destination);
     }
 
-    function actualizarSonido(xNorm, yNorm) {
+    function actualizarSonido(xNorm, yArribaNorm) {
       const indice = Math.min(notas.length - 1, Math.floor(xNorm * notas.length));
       const nuevaNota = notas[indice];
 
@@ -158,14 +196,10 @@
         notaActual = nuevaNota;
       }
 
-      const frecuenciaFiltro = 250 + (yNorm * 2300);
-      filtro.frequency.rampTo(frecuenciaFiltro, 0.08);
+      const frecuenciaFiltro = 250 + (yArribaNorm * 2300);
+      filtro.frequency.rampTo(frecuenciaFiltro, 0.06);
 
-      luz.style.display = "block";
-      luz.style.left = (xNorm * window.innerWidth) + "px";
-      luz.style.top = ((1 - yNorm) * window.innerHeight) + "px";
-
-      debug.textContent = `Mano detectada | Nota: ${notaActual} | Brillo: ${Math.round(frecuenciaFiltro)} Hz`;
+      debug.textContent = `Nota: ${notaActual} | Brillo: ${Math.round(frecuenciaFiltro)} Hz`;
     }
 
     function detenerSonido() {
@@ -174,83 +208,110 @@
       notaActual = "";
       sinte.triggerRelease();
       luz.style.display = "none";
-      debug.textContent = "Muestra tu mano frente a la cámara para tocar";
+      debug.textContent = "Sin movimiento (mueve la mano para tocar)";
     }
 
-    // --- 2. CONFIGURAR DETECTOR DE MANOS (MediaPipe) ---
-    let hands;
-    function iniciarMediaPipe() {
-      hands = new Hands({
-        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
-      });
+    // --- BUCLE DE DETECCIÓN ULTRARRÁPIDO (30-60 FPS) ---
+    function procesarMovimiento() {
+      if (video.readyState >= 2 && video.videoWidth > 0) {
+        // Dibujamos el video en modo espejo en la cuadrícula diminuta de 64x48
+        ctxAnalisis.save();
+        ctxAnalisis.translate(ANCHO, 0);
+        ctxAnalisis.scale(-1, 1);
+        ctxAnalisis.drawImage(video, 0, 0, ANCHO, ALTO);
+        ctxAnalisis.restore();
 
-      hands.setOptions({
-        maxNumHands: 1,
-        modelComplexity: 0,
-        minDetectionConfidence: 0.6,
-        minTrackingConfidence: 0.5
-      });
+        const datos = ctxAnalisis.getImageData(0, 0, ANCHO, ALTO).data;
 
-      hands.onResults((results) => {
-        if (!modeloListo) {
-          modeloListo = true;
-          debug.textContent = "¡Listo! Muestra tu mano frente a la cámara";
-        }
-
-        const ahora = performance.now();
-
-        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
-          ultimoTiempoConMano = ahora;
-          const dedo = results.multiHandLandmarks[0][8];
-
-          const xNorm = Math.max(0, Math.min(1, 1 - dedo.x));
-          const yNorm = Math.max(0, Math.min(1, 1 - dedo.y));
-
-          actualizarSonido(xNorm, yNorm);
-          tocando = true;
+        if (!frameAnterior) {
+          frameAnterior = new Uint8ClampedArray(datos);
         } else {
-          if (tocando && (ahora - ultimoTiempoConMano > 350)) {
-            detenerSonido();
+          let sumaX = 0;
+          let sumaY = 0;
+          let pixelesActivos = 0;
+
+          // Comparamos cada píxel con el cuadro anterior
+          for (let y = 0; y < ALTO; y++) {
+            for (let x = 0; x < ANCHO; x++) {
+              const i = (y * ANCHO + x) * 4;
+              const diff =
+                Math.abs(datos[i] - frameAnterior[i]) +
+                Math.abs(datos[i + 1] - frameAnterior[i + 1]) +
+                Math.abs(datos[i + 2] - frameAnterior[i + 2]);
+
+              if (diff > UMBRAL_DIFERENCIA) {
+                sumaX += x;
+                sumaY += y;
+                pixelesActivos++;
+              }
+            }
+          }
+
+          // Guardamos el cuadro actual sin crear memoria extra
+          frameAnterior.set(datos);
+
+          const ahora = performance.now();
+
+          // Esperamos 700ms iniciales mientras la cámara ajusta su brillo automático
+          if (ahora - tiempoInicio > 700) {
+            if (pixelesActivos >= MIN_PIXELES) {
+              const objetivoX = (sumaX / pixelesActivos) / ANCHO;
+              const objetivoY = (sumaY / pixelesActivos) / ALTO;
+
+              if (!tocando) {
+                // Primer instante: saltamos directo a donde entró la mano
+                suaveX = objetivoX;
+                suaveY = objetivoY;
+              } else {
+                // Movimiento continuo: suavizado fluido
+                suaveX += (objetivoX - suaveX) * SUAVIZADO;
+                suaveY += (objetivoY - suaveY) * SUAVIZADO;
+              }
+
+              ultimoMovimiento = ahora;
+              actualizarSonido(suaveX, 1 - suaveY);
+              tocando = true;
+
+              luz.style.display = "block";
+              luz.style.left = (suaveX * window.innerWidth) + "px";
+              luz.style.top = (suaveY * window.innerHeight) + "px";
+            } else {
+              // Si pasan 450ms sin movimiento, soltamos la nota suavemente
+              if (tocando && (ahora - ultimoMovimiento > 450)) {
+                detenerSonido();
+              }
+            }
           }
         }
-      });
-    }
-
-    // --- 3. BUCLE DE VIDEO CON RESPIRO DE 100ms PARA EL CELU ---
-    async function bucleCamara() {
-      if (video.readyState >= 2) {
-        try {
-          await hands.send({ image: video });
-        } catch (err) {
-          debug.textContent = "Error detectando mano: " + err.message;
-        }
       }
-      setTimeout(bucleCamara, 100);
+
+      requestAnimationFrame(procesarMovimiento);
     }
 
-    // --- 4. BOTÓN DE INICIO ---
+    // --- BOTÓN PARA VER / OCULTAR CÁMARA ---
+    btnCamara.addEventListener("click", (e) => {
+      e.stopPropagation();
+      camaraVisible = !camaraVisible;
+      video.style.opacity = camaraVisible ? "1" : "0";
+      btnCamara.textContent = camaraVisible ? "Ocultar Cámara" : "Ver Cámara";
+    });
+
+    // --- BOTÓN DE INICIO ---
     btnIniciar.addEventListener("click", async () => {
       try {
         btnIniciar.disabled = true;
         btnIniciar.textContent = "Iniciando...";
-        debug.textContent = "Activando audio y pidiendo permiso de cámara...";
 
         await Tone.start();
         await Tone.context.resume();
         iniciarAudio();
         sinte.triggerAttackRelease("C4", 0.25);
 
-        if (typeof Hands === "undefined") {
-          throw new Error("No se cargó la librería MediaPipe Hands.");
-        }
-
-        iniciarMediaPipe();
-
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: "user",
-            width: { ideal: 240 },
-            height: { ideal: 180 }
+            width: { ideal: 320 },
+            height: { ideal: 240 }
           },
           audio: false
         });
@@ -259,13 +320,14 @@
         video.style.display = "block";
         await video.play();
 
+        tiempoInicio = performance.now();
         btnIniciar.style.display = "none";
-        titulo.style.opacity = "0.25";
-        instruccion.style.opacity = "0.25";
-        instruccion.textContent = "Mueve tu dedo índice en el aire";
-        debug.textContent = "Cargando inteligencia artificial (espera unos segundos)...";
+        titulo.style.display = "none";
+        instruccion.style.display = "none";
+        btnCamara.style.display = "block";
+        debug.textContent = "¡Listo! Mueve la mano para tocar";
 
-        bucleCamara();
+        procesarMovimiento();
       } catch (err) {
         btnIniciar.disabled = false;
         btnIniciar.textContent = "Reintentar";
