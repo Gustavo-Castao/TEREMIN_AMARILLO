@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Theremin Fluido - Instalación</title>
+  <title>Theremin - Seguimiento Amarillo</title>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
 
@@ -20,7 +20,6 @@
       user-select: none;
     }
 
-    /* Cámara nítida en modo espejo (se puede ocultar con el botón) */
     #video {
       position: fixed;
       top: 0;
@@ -56,15 +55,14 @@
       font-size: 18px;
       font-weight: bold;
       color: #090a16;
-      background-color: #64ffda;
+      background-color: #ffd54f;
       border: none;
       border-radius: 30px;
       cursor: pointer;
-      box-shadow: 0 0 20px rgba(100, 255, 218, 0.4);
+      box-shadow: 0 0 20px rgba(255, 213, 79, 0.45);
       pointer-events: auto;
     }
 
-    /* Botón discreto arriba a la derecha para alternar Cámara / Fondo Puro */
     #btn-camara {
       position: fixed;
       top: 15px;
@@ -74,8 +72,8 @@
       font-size: 13px;
       font-weight: bold;
       color: #ffffff;
-      background: rgba(9, 10, 22, 0.7);
-      border: 1px solid rgba(100, 255, 218, 0.5);
+      background: rgba(9, 10, 22, 0.75);
+      border: 1px solid rgba(255, 213, 79, 0.6);
       border-radius: 20px;
       cursor: pointer;
       display: none;
@@ -87,27 +85,29 @@
       left: 12px;
       right: 12px;
       z-index: 4;
-      background: rgba(0, 0, 0, 0.65);
+      background: rgba(0, 0, 0, 0.7);
       padding: 8px 12px;
       border-radius: 8px;
       font-size: 12px;
       font-family: monospace;
-      color: #64ffda;
+      color: #ffd54f;
       text-align: center;
       pointer-events: none;
     }
 
+    /* Punto luminoso amarillo que sigue al objeto */
     #luz {
       position: fixed;
-      width: 55px;
-      height: 55px;
+      width: 50px;
+      height: 50px;
       border-radius: 50%;
-      background: rgba(100, 255, 218, 0.9);
-      box-shadow: 0 0 35px 15px rgba(100, 255, 218, 0.5);
+      background: rgba(255, 225, 90, 0.9);
+      box-shadow: 0 0 35px 15px rgba(255, 213, 79, 0.55);
       transform: translate(-50%, -50%);
       pointer-events: none;
       z-index: 2;
       display: none;
+      transition: left 0.05s linear, top 0.05s linear;
     }
   </style>
 </head>
@@ -120,7 +120,7 @@
 
   <div id="ui">
     <h2 id="titulo">Theremin Etéreo</h2>
-    <p id="instruccion">Detección fluida de movimiento (sin IA pesada)</p>
+    <p id="instruccion">Muestra un objeto amarillo frente a la cámara</p>
     <button id="btn-iniciar">Activar Cámara y Sonido</button>
   </div>
 
@@ -135,27 +135,25 @@
     const titulo = document.getElementById("titulo");
     const debug = document.getElementById("debug");
 
-    // --- CONFIGURACIÓN DE DETECCIÓN DE MOVIMIENTO ---
+    // --- CONFIGURACIÓN DEL DETECTOR DE AMARILLO ---
     const ANCHO = 64;
     const ALTO = 48;
-    const UMBRAL_DIFERENCIA = 60; // Sensibilidad al cambio de color (subir si detecta ruido de luz)
-    const MIN_PIXELES = 14;       // Mínimo de píxeles moviéndose para ignorar ruido
-    const SUAVIZADO = 0.22;       // Qué tan suave sigue el punto (0.1 = muy suave, 0.5 = rápido)
+    const MIN_PIXELES = 8;   // Mínimo de píxeles amarillos para activar el sonido
+    const SUAVIZADO = 0.30;  // Fluidez del seguimiento (0.15 suave, 0.4 rápido)
 
     const canvasAnalisis = document.createElement("canvas");
     canvasAnalisis.width = ANCHO;
     canvasAnalisis.height = ALTO;
     const ctxAnalisis = canvasAnalisis.getContext("2d", { willReadFrequently: true });
 
-    let frameAnterior = null;
     let suaveX = 0.5;
     let suaveY = 0.5;
-    let ultimoMovimiento = 0;
+    let ultimoAmarillo = 0;
+    let ultimoAnalisis = 0;
     let camaraVisible = true;
-    let tiempoInicio = 0;
 
-    // --- CONFIGURACIÓN DE AUDIO ---
-    let sinte, filtro, eco, reverb, limitador;
+    // --- CONFIGURACIÓN DE AUDIO LIMPIO (Sin JCReverb para cero saturación) ---
+    let sinte, filtro, eco, limitador;
     let tocando = false;
     let notaActual = "";
 
@@ -168,19 +166,27 @@
     function iniciarAudio() {
       if (sinte) return;
       sinte = new Tone.Synth({
-        volume: -10,
-        oscillator: { type: "fattriangle", count: 2, spread: 20 },
-        envelope: { attack: 0.25, decay: 0.5, sustain: 0.8, release: 2.2 },
-        portamento: 0.14
+        volume: -12, // Volumen limpio con buen margen
+        oscillator: { type: "fattriangle", count: 2, spread: 18 },
+        envelope: { attack: 0.25, decay: 0.4, sustain: 0.85, release: 2.2 },
+        portamento: 0.12
       });
 
-      filtro = new Tone.Filter(1000, "lowpass");
-      eco = new Tone.PingPongDelay({ delayTime: "8n.", feedback: 0.45, wet: 0.35 });
-      reverb = new Tone.JCReverb(0.4);
-      reverb.wet.value = 0.3;
+      filtro = new Tone.Filter({
+        frequency: 900,
+        type: "lowpass",
+        Q: 0.6
+      });
+
+      eco = new Tone.PingPongDelay({
+        delayTime: "8n.",
+        feedback: 0.48,
+        wet: 0.40
+      });
+
       limitador = new Tone.Limiter(-4);
 
-      sinte.chain(filtro, eco, reverb, limitador, Tone.Destination);
+      sinte.chain(filtro, eco, limitador, Tone.Destination);
     }
 
     function actualizarSonido(xNorm, yArribaNorm) {
@@ -196,10 +202,8 @@
         notaActual = nuevaNota;
       }
 
-      const frecuenciaFiltro = 250 + (yArribaNorm * 2300);
-      filtro.frequency.rampTo(frecuenciaFiltro, 0.06);
-
-      debug.textContent = `Nota: ${notaActual} | Brillo: ${Math.round(frecuenciaFiltro)} Hz`;
+      const frecuenciaFiltro = 220 + (yArribaNorm * 2000);
+      filtro.frequency.rampTo(frecuenciaFiltro, 0.08);
     }
 
     function detenerSonido() {
@@ -208,84 +212,96 @@
       notaActual = "";
       sinte.triggerRelease();
       luz.style.display = "none";
-      debug.textContent = "Sin movimiento (mueve la mano para tocar)";
+      debug.textContent = "Buscando color amarillo...";
     }
 
-    // --- BUCLE DE DETECCIÓN ULTRARRÁPIDO (30-60 FPS) ---
-    function procesarMovimiento() {
-      if (video.readyState >= 2 && video.videoWidth > 0) {
-        // Dibujamos el video en modo espejo en la cuadrícula diminuta de 64x48
-        ctxAnalisis.save();
-        ctxAnalisis.translate(ANCHO, 0);
-        ctxAnalisis.scale(-1, 1);
-        ctxAnalisis.drawImage(video, 0, 0, ANCHO, ALTO);
-        ctxAnalisis.restore();
+    // --- ANÁLISIS DE COLOR AMARILLO (HSV) ---
+    function analizarAmarillo(ahora) {
+      if (video.readyState < 2 || video.videoWidth === 0) return;
 
-        const datos = ctxAnalisis.getImageData(0, 0, ANCHO, ALTO).data;
+      ctxAnalisis.save();
+      ctxAnalisis.translate(ANCHO, 0);
+      ctxAnalisis.scale(-1, 1);
+      ctxAnalisis.drawImage(video, 0, 0, ANCHO, ALTO);
+      ctxAnalisis.restore();
 
-        if (!frameAnterior) {
-          frameAnterior = new Uint8ClampedArray(datos);
-        } else {
-          let sumaX = 0;
-          let sumaY = 0;
-          let pixelesActivos = 0;
+      const datos = ctxAnalisis.getImageData(0, 0, ANCHO, ALTO).data;
 
-          // Comparamos cada píxel con el cuadro anterior
-          for (let y = 0; y < ALTO; y++) {
-            for (let x = 0; x < ANCHO; x++) {
-              const i = (y * ANCHO + x) * 4;
-              const diff =
-                Math.abs(datos[i] - frameAnterior[i]) +
-                Math.abs(datos[i + 1] - frameAnterior[i + 1]) +
-                Math.abs(datos[i + 2] - frameAnterior[i + 2]);
+      let sumaX = 0;
+      let sumaY = 0;
+      let cantidadAmarillo = 0;
 
-              if (diff > UMBRAL_DIFERENCIA) {
+      for (let y = 0; y < ALTO; y++) {
+        for (let x = 0; x < ANCHO; x++) {
+          const i = (y * ANCHO + x) * 4;
+          const r = datos[i] / 255;
+          const g = datos[i + 1] / 255;
+          const b = datos[i + 2] / 255;
+
+          const max = Math.max(r, g, b);
+          const min = Math.min(r, g, b);
+          const diff = max - min;
+
+          // Filtramos píxeles oscuros (max > 0.25) y poco saturados/grises (s > 0.42)
+          if (max > 0.25 && diff > 0.01) {
+            const s = diff / max;
+            if (s > 0.42) {
+              let h = 0;
+              if (max === r) {
+                h = 60 * (((g - b) / diff) % 6);
+              } else if (max === g) {
+                h = 60 * ((b - r) / diff + 2);
+              } else {
+                h = 60 * ((r - g) / diff + 4);
+              }
+              if (h < 0) h += 360;
+
+              // El amarillo está entre 36° (amarillo cálido) y 72° (amarillo verdoso)
+              if (h >= 36 && h <= 72) {
                 sumaX += x;
                 sumaY += y;
-                pixelesActivos++;
-              }
-            }
-          }
-
-          // Guardamos el cuadro actual sin crear memoria extra
-          frameAnterior.set(datos);
-
-          const ahora = performance.now();
-
-          // Esperamos 700ms iniciales mientras la cámara ajusta su brillo automático
-          if (ahora - tiempoInicio > 700) {
-            if (pixelesActivos >= MIN_PIXELES) {
-              const objetivoX = (sumaX / pixelesActivos) / ANCHO;
-              const objetivoY = (sumaY / pixelesActivos) / ALTO;
-
-              if (!tocando) {
-                // Primer instante: saltamos directo a donde entró la mano
-                suaveX = objetivoX;
-                suaveY = objetivoY;
-              } else {
-                // Movimiento continuo: suavizado fluido
-                suaveX += (objetivoX - suaveX) * SUAVIZADO;
-                suaveY += (objetivoY - suaveY) * SUAVIZADO;
-              }
-
-              ultimoMovimiento = ahora;
-              actualizarSonido(suaveX, 1 - suaveY);
-              tocando = true;
-
-              luz.style.display = "block";
-              luz.style.left = (suaveX * window.innerWidth) + "px";
-              luz.style.top = (suaveY * window.innerHeight) + "px";
-            } else {
-              // Si pasan 450ms sin movimiento, soltamos la nota suavemente
-              if (tocando && (ahora - ultimoMovimiento > 450)) {
-                detenerSonido();
+                cantidadAmarillo++;
               }
             }
           }
         }
       }
 
-      requestAnimationFrame(procesarMovimiento);
+      if (cantidadAmarillo >= MIN_PIXELES) {
+        const objetivoX = (sumaX / cantidadAmarillo) / ANCHO;
+        const objetivoY = (sumaY / cantidadAmarillo) / ALTO;
+
+        if (!tocando) {
+          suaveX = objetivoX;
+          suaveY = objetivoY;
+        } else {
+          suaveX += (objetivoX - suaveX) * SUAVIZADO;
+          suaveY += (objetivoY - suaveY) * SUAVIZADO;
+        }
+
+        ultimoAmarillo = ahora;
+        actualizarSonido(suaveX, 1 - suaveY);
+        tocando = true;
+
+        luz.style.display = "block";
+        luz.style.left = (suaveX * window.innerWidth) + "px";
+        luz.style.top = (suaveY * window.innerHeight) + "px";
+
+        debug.textContent = `Amarillo OK (${cantidadAmarillo} px) | Nota: ${notaActual}`;
+      } else {
+        if (tocando && (ahora - ultimoAmarillo > 300)) {
+          detenerSonido();
+        }
+      }
+    }
+
+    function bucle(ahora) {
+      // Analizamos ~22 veces por segundo (cada 45ms) para máxima fluidez sin ahogar el celu
+      if (ahora - ultimoAnalisis >= 45) {
+        ultimoAnalisis = ahora;
+        analizarAmarillo(ahora);
+      }
+      requestAnimationFrame(bucle);
     }
 
     // --- BOTÓN PARA VER / OCULTAR CÁMARA ---
@@ -320,14 +336,13 @@
         video.style.display = "block";
         await video.play();
 
-        tiempoInicio = performance.now();
         btnIniciar.style.display = "none";
         titulo.style.display = "none";
         instruccion.style.display = "none";
         btnCamara.style.display = "block";
-        debug.textContent = "¡Listo! Mueve la mano para tocar";
+        debug.textContent = "Buscando color amarillo...";
 
-        procesarMovimiento();
+        requestAnimationFrame(bucle);
       } catch (err) {
         btnIniciar.disabled = false;
         btnIniciar.textContent = "Reintentar";
